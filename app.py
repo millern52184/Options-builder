@@ -9,8 +9,10 @@ st.set_page_config(page_title="Options Builder", layout="centered", initial_side
 
 st.markdown("""
 <style>
-    .block-container { padding-top: 1rem; padding-bottom: 2.5rem; max-width: 720px; }
-    [data-testid="stMetricValue"] { font-size: 1.2rem; }
+    .stApp { background-color: #000000; color: #FFFFFF; }
+    .block-container { padding-top: 0.9rem; padding-bottom: 2.5rem; max-width: 720px; }
+    [data-testid="stMetricValue"] { font-size: 1.25rem; font-weight: 700; }
+    [data-testid="stMetricLabel"] { font-size: 0.78rem; color: #9CA3AF; }
     div[data-testid="stHorizontalBlock"] { gap: 0.45rem; }
 </style>
 """, unsafe_allow_html=True)
@@ -92,7 +94,7 @@ def nearest_strike(df, target, fallback_spot=500.0):
     except Exception:
         return round(float(fallback_spot)), 1.00, 0.18
 
-# --- 1. TOP BAR: Ticker & Expiration ---
+# --- 1. TOP BAR ---
 c_tick, c_exp = st.columns([1, 1.3])
 ticker = c_tick.text_input("Ticker", "SPY").upper().strip()
 
@@ -103,7 +105,7 @@ using_fallback = False
 if spot is None or not expirations:
     using_fallback = True
     if spot is None:
-        spot = 100.0
+        spot = 737.00
     today = pd.Timestamp.today()
     expirations = [(today + pd.Timedelta(days=d)).strftime("%Y-%m-%d") for d in (1, 2, 3, 7, 14, 30, 45)]
 
@@ -111,7 +113,7 @@ exp = c_exp.selectbox("Expiration", expirations[:12])
 dte = max((pd.to_datetime(exp) - pd.Timestamp.today()).days, 1)
 
 if using_fallback:
-    st.caption(f"⚠️ Live data delayed/blocked for **{ticker}** — enter price below:")
+    st.caption(f"⚠️ Live chain delayed for **{ticker}** — enter price below:")
     spot = st.number_input(f"{ticker} Price ($)", value=float(spot), step=1.0, min_value=0.5, label_visibility="collapsed")
 
 calls_df, puts_df = (pd.DataFrame(), pd.DataFrame()) if using_fallback else fetch_chain(ticker, exp)
@@ -122,17 +124,16 @@ em = max(spot * atm_iv * np.sqrt(dte / 365), 0.50)
 
 vix_badge = f"VIX `{vix_val:.2f}` ({vix_chg:+.2f})" if vix_val is not None else "VIX `N/A`"
 st.markdown(f"**{ticker} `${spot:,.2f}`** &nbsp;•&nbsp; EM `±${em:.2f}` ({atm_iv*100:.1f}% IV) &nbsp;•&nbsp; {vix_badge}")
-
 # --- 2. ONE-TAP STRATEGY PILLS ---
-STRATEGIES = ["Batman", "Iron Condor", "Iron Fly", "Put Credit", "Call Debit"]
+STRATEGIES = ["Iron Condor", "Batman", "Iron Fly", "Put Credit", "Call Debit"]
 preset = st.segmented_control(
     "Primary Strategy",
     STRATEGIES,
-    default="Batman",
+    default="Iron Condor",
     label_visibility="collapsed",
 )
 if not preset:
-    preset = "Batman"
+    preset = "Iron Condor"
 
 def build_preset(name, shift_dollars=0.0, width_mult=1.0):
     base_w = max(1.0, round(spot * 0.005 * width_mult))
@@ -185,7 +186,7 @@ def build_preset(name, shift_dollars=0.0, width_mult=1.0):
     ock, ocp, ociv = nearest_strike(calls_df, cek + ostep, c_spot)
     return [
         {"Side": "Buy",  "Type": "put",  "Strike": ipk, "Qty": 1, "Price": ipp, "IV": ipiv},
-                {"Side": "Sell", "Type": "put",  "Strike": pek, "Qty": 2, "Price": pep, "IV": peiv},
+        {"Side": "Sell", "Type": "put",  "Strike": pek, "Qty": 2, "Price": pep, "IV": peiv},
         {"Side": "Buy",  "Type": "put",  "Strike": opk, "Qty": 1, "Price": opp, "IV": opiv},
         {"Side": "Buy",  "Type": "call", "Strike": ick, "Qty": 1, "Price": icp, "IV": iciv},
         {"Side": "Sell", "Type": "call", "Strike": cek, "Qty": 2, "Price": cep, "IV": ceiv},
@@ -194,86 +195,9 @@ def build_preset(name, shift_dollars=0.0, width_mult=1.0):
 
 # --- 3. SAFE SLIDERS TO MOVE TRADE & COMPARE OVERLAP ---
 max_shift = max(1.0, float(round(em * 1.5, 0)))
-mv1, mv2, mv3 = st.columns(3)
-shift_dollars = mv1.slider("Shift Trade ($)", -max_shift, max_shift, 0.0, step=1.0)
-width_mult = mv2.slider("Wing Width (×)", 0.5, 2.5, 1.0, step=0.25)
-compare_with = mv3.selectbox("Overlap Compare", ["None"] + [s for s in STRATEGIES if s != preset])
-
-base_legs = build_preset(preset, shift_dollars, width_mult)
-
-# --- 4. MOBILE-FRIENDLY LEG CARDS ---
-legs = []
-with st.expander(f"Edit {len(base_legs)} Legs  (strikes / fill prices)", expanded=False):
-    for i, lg in enumerate(base_legs):
-        tag = f"{lg['Side']} {lg['Qty']}× {lg['Type'].upper()}"
-        st.caption(f"**Leg {i+1}:** {tag}")
-        a, b, c = st.columns([1.2, 1.1, 0.9])
-        new_k = a.number_input("Strike", value=float(lg["Strike"]), step=1.0, key=f"{preset}_{ticker}_{shift_dollars}_{width_mult}_{i}_k")
-        new_p = b.number_input("Price $", value=float(lg["Price"]), step=0.05, min_value=0.01, key=f"{preset}_{ticker}_{shift_dollars}_{width_mult}_{i}_p")
-        new_q = c.number_input("Qty", value=int(lg["Qty"]), step=1, min_value=1, key=f"{preset}_{ticker}_{shift_dollars}_{width_mult}_{i}_q")
-        legs.append({
-            "Side": lg["Side"], "Type": lg["Type"],
-            "Strike": new_k, "Price": new_p, "Qty": new_q, "IV": lg["IV"]
-        })
-
-if not legs:
-    legs = base_legs
-
-# --- 5. FEES, IV, & CALCULATIONS ---
-f_col, iv_col, rng_col = st.columns([1.2, 1, 1])
-fee_mode = f_col.selectbox("Fees", ["SPY ($0.04)", "XSP Gold ($0.39)", "XSP ($0.54)", "None ($0.00)"])
-fee_per = 0.04 if "SPY" in fee_mode else (0.39 if "Gold" in fee_mode else (0.54 if "0.54" in fee_mode else 0.0))
-iv_shift = iv_col.number_input("IV Shift %", value=0, step=1, min_value=-25, max_value=40) / 100
-rng_mult = rng_col.slider("Range (× EM)", 1.0, 3.5, 2.0, 0.25)
-
-r = 0.045
-span = max(em * rng_mult, spot * 0.025)
-prices = np.linspace(max(0.01, spot - span), spot + span, 400)
-
-def compute_curve(leg_list, days_remaining):
-    pnl = np.zeros_like(prices)
-    g_cred = 0.0
-    cnt = 0
-    nd = ng = nt = nv = 0.0
-    for leg in leg_list:
-        sign = 1 if leg["Side"] == "Buy" else -1
-        qty, K, entry = int(leg["Qty"]), float(leg["Strike"]), float(leg["Price"])
-        sigma = max(float(leg["IV"]) + iv_shift, 0.01)
-        cnt += qty
-        g_cred += -sign * entry * qty * 100
-        if days_remaining <= 0:
-            px = intrinsic(prices, K, leg["Type"])
-        else:
-            px, _, _, _, _ = bs_price_greeks(prices, K, days_remaining / 365, r, sigma, leg["Type"])
-        pnl += sign * (px - entry) * qty * 100
-        _, d, g, th, v = bs_price_greeks(spot, K, max(days_remaining, 1) / 365, r, sigma, leg["Type"])
-        nd += sign * d * qty * 100
-        ng += sign * g * qty * 100
-        nt += sign * th * qty * 100
-        nv += sign * v * qty * 100
-    fees = cnt * fee_per
-    return pnl - fees, g_cred - fees, fees, (nd, ng, nt, nv)
-
-exp_pnl, net_credit, fees, (nd, ng, nt, nv) = compute_curve(legs, 0)
-today_pnl, _, _, _ = compute_curve(legs, dte)
-
-T_em = max(dte / 365, 1e-6)
-s_em = max(atm_iv + iv_shift, 0.01)
-pdf = norm.pdf(np.log(prices / spot), loc=(r - 0.5 * s_em**2) * T_em, scale=s_em * np.sqrt(T_em)) / prices
-pdf_area = np.trapezoid(pdf, prices)
-if pdf_area > 0:
-    pdf_norm = pdf / pdf_area
-    pop = np.trapezoid(pdf_norm[exp_pnl > 0], prices[exp_pnl > 0]) * 100
-else:
-    pop = 0.0
-
-k1, k2, k3, k4 = st.columns(4)
-k1.metric("Net", f"${net_credit:+,.0f}", delta=f"-${fees:.2f} fee", delta_color="off")
-k2.metric("Max Win", f"${exp_pnl.max():,.0f}")
-k3.metric("Max Loss", f"${exp_pnl.min():,.0f}")
-k4.metric("POP", f"{pop:.0f}%")
-# --- 6. TABS: POLISHED PAYOFF & OVERLAP vs HEATMAP ---
-tab_chart, tab_grid = st.tabs(["Payoff & Overlap", "Heatmap Grid"])
+mv1, mv
+# --- 6. ROBINHOOD-STYLE P/L CHART + OVERLAP + HEATMAP ---
+tab_chart, tab_grid = st.tabs(["P/L Chart", "Heatmap Grid"])
 
 with tab_chart:
     t1, t2 = st.columns(2)
@@ -282,187 +206,72 @@ with tab_chart:
 
     fig = go.Figure()
 
-    # Expected Move shaded zone (±1 EM) with lower & upper labels
+    # Expected Move shaded zone (±1 EM)
     em_low = spot - em
     em_high = spot + em
     fig.add_vrect(
         x0=em_low, x1=em_high,
-        fillcolor="rgba(168, 85, 247, 0.11)",
-        line_width=1.2, line_dash="dash", line_color="rgba(192, 132, 252, 0.6)",
+        fillcolor="rgba(168, 85, 247, 0.09)",
+        line_width=1, line_dash="dot", line_color="rgba(192, 132, 252, 0.55)",
         annotation_text=f"±1 EM (${em_low:.0f}–${em_high:.0f})",
         annotation_position="top",
-        annotation_font=dict(color="#e9d5ff", size=11),
+        annotation_font=dict(color="#c4b5fd", size=11),
     )
 
-    # Bell curve probability backdrop
-    m_abs = max(abs(exp_pnl.max()), abs(exp_pnl.min()), 100)
-    pdf_max = float(pdf.max()) if pdf.max() > 0 else 1.0
-    fig.add_trace(go.Scatter(
-        x=prices, y=(pdf / pdf_max) * (m_abs * 0.34),
-        fill="tozeroy", mode="none", fillcolor="rgba(147, 51, 234, 0.09)",
-        name="Prob.", hoverinfo="skip"
-    ))
+    # Robinhood neon green profit fill & orange-red loss fill
+    pos_y = np.where(exp_pnl >= 0, exp_pnl, 0)
+    neg_y = np.where(exp_pnl <= 0, exp_pnl, 0)
 
-    # Crisp green / red expiration shading
     fig.add_trace(go.Scatter(
-        x=prices, y=np.where(exp_pnl >= 0, exp_pnl, 0),
-        fill="tozeroy", mode="none", fillcolor="rgba(34, 197, 94, 0.22)",
+        x=prices, y=pos_y,
+        fill="tozeroy", mode="none",
+        fillcolor="rgba(0, 200, 5, 0.18)",
         showlegend=False, hoverinfo="skip"
     ))
     fig.add_trace(go.Scatter(
-        x=prices, y=np.where(exp_pnl < 0, exp_pnl, 0),
-        fill="tozeroy", mode="none", fillcolor="rgba(239, 68, 68, 0.20)",
+        x=prices, y=neg_y,
+        fill="tozeroy", mode="none",
+        fillcolor="rgba(255, 80, 0, 0.18)",
         showlegend=False, hoverinfo="skip"
     ))
 
-    # Primary strategy curve
+    # Split primary curve into green (profit) and orange-red (loss) segments
     fig.add_trace(go.Scatter(
-        x=prices, y=exp_pnl,
-        name=f"{preset} (Exp)",
-        line=dict(color="#f8fafc", width=3),
+        x=prices, y=np.where(exp_pnl >= 0, exp_pnl, np.nan),
+        name=f"{preset} Profit",
+        line=dict(color="#00C805", width=3),
+        hovertemplate="<b>+$%{y:,.0f}</b><extra>" + preset + " Exp</extra>"
+    ))
+    fig.add_trace(go.Scatter(
+        x=prices, y=np.where(exp_pnl <= 0, exp_pnl, np.nan),
+        name=f"{preset} Loss",
+        line=dict(color="#FF5000", width=3),
         hovertemplate="<b>$%{y:+,.0f}</b><extra>" + preset + " Exp</extra>"
     ))
 
-    # Today (T+0) curve
+    # Strike corner inflection dots (like Robinhood)
+    strike_xs = sorted(set(float(lg["Strike"]) for lg in legs))
+    strike_ys = []
+    strike_colors = []
+    for sk in strike_xs:
+        val = -fees
+        for lg in legs:
+            sign = 1 if lg["Side"] == "Buy" else -1
+            px = intrinsic(sk, float(lg["Strike"]), lg["Type"])
+            val += sign * (px - float(lg["Price"])) * int(lg["Qty"]) * 100
+        strike_ys.append(val)
+        strike_colors.append("#00C805" if val >= 0 else "#FF5000")
+
+    if strike_xs:
+        fig.add_trace(go.Scatter(
+            x=strike_xs, y=strike_ys,
+            mode="markers",
+            showlegend=False,
+            marker=dict(color=strike_colors, size=9, line=dict(color="#000000", width=1.5)),
+            hovertemplate="Strike $\%{x:.2f}: <b>$%{y:+,.0f}</b><extra></extra>",
+        ))
+
+    # Optional Today (T+0) dotted curve
     if show_today:
         fig.add_trace(go.Scatter(
             x=prices, y=today_pnl,
-            name=f"{preset} (T+0)",
-            line=dict(color="#38bdf8", width=2, dash="dot"),
-            hovertemplate="<b>$%{y:+,.0f}</b><extra>" + preset + " T+0</extra>"
-        ))
-
-    # Compare overlap strategy
-    if compare_with != "None":
-        cmp_legs = build_preset(compare_with, 0.0, 1.0)
-        cmp_exp, _, _, _ = compute_curve(cmp_legs, 0)
-        fig.add_trace(go.Scatter(
-            x=prices, y=cmp_exp,
-            name=f"{compare_with} (Exp)",
-            line=dict(color="#f59e0b", width=2.5, dash="dash"),
-            hovertemplate="<b>$%{y:+,.0f}</b><extra>" + compare_with + " Exp</extra>"
-        ))
-
-    # Breakeven markers on $0 line
-    bes = find_breakevens(prices, exp_pnl)
-    if bes:
-        fig.add_trace(go.Scatter(
-            x=bes, y=[0] * len(bes),
-            mode="markers+text",
-            name="Breakeven",
-            marker=dict(color="#facc15", size=8, line=dict(color="#0f172a", width=1.5)),
-            text=[f"${b:.1f}" for b in bes],
-            textposition="bottom center",
-            textfont=dict(color="#fef08a", size=10),
-            hovertemplate="BE: <b>$%{x:.2f}</b><extra></extra>",
-        ))
-
-    # Spot line and zero line
-    fig.add_vline(
-        x=spot, line_dash="dot", line_color="#cbd5e1", line_width=1.2,
-        annotation_text=f"Spot ${spot:.2f}", annotation_position="bottom left",
-        annotation_font=dict(color="#cbd5e1", size=10),
-    )
-    fig.add_hline(y=0, line_color="#64748b", line_width=1.2)
-
-    fig.update_layout(
-        height=430,
-        plot_bgcolor="#0f172a",
-        paper_bgcolor="#0f172a",
-        font=dict(color="#e2e8f0"),
-        hovermode="x unified",
-        margin=dict(l=12, r=12, t=42, b=16),
-        legend=dict(
-            orientation="h", yanchor="bottom", y=1.02,
-            xanchor="center", x=0.5, font=dict(size=11)
-        ),
-        xaxis=dict(
-            title=f"{ticker} Price",
-            tickprefix="$",
-            gridcolor="rgba(148, 163, 184, 0.14)",
-            zeroline=False,
-            fixedrange=not unlock_zoom,
-        ),
-        yaxis=dict(
-            title="P/L",
-            tickprefix="$",
-            gridcolor="rgba(148, 163, 184, 0.14)",
-            zeroline=False,
-            fixedrange=not unlock_zoom,
-        ),
-    )
-    st.plotly_chart(
-        fig,
-        use_container_width=True,
-        config={"displayModeBar": unlock_zoom, "scrollZoom": unlock_zoom}
-    )
-
-with tab_grid:
-    display_mode = st.radio("Display", ["Dollar ($)", "% Return"], horizontal=True, label_visibility="collapsed")
-    risk_base = max(abs(exp_pnl.min()), abs(net_credit), 1.0)
-
-    grid_prices = np.round(np.linspace(spot + span, spot - span, 13), 2)
-    num_cols = min(dte + 1, 5)
-    dte_steps = np.unique(np.round(np.linspace(dte, 0, num_cols)).astype(int))[::-1]
-
-    heat_data, text_data, col_labels = [], [], []
-    today = pd.Timestamp.today()
-
-    for d_left in dte_steps:
-        dt_lbl = "Exp" if d_left == 0 else (today + pd.Timedelta(days=int(dte - d_left))).strftime("%b %d")
-        col_labels.append(dt_lbl)
-
-    for p in grid_prices:
-        row_vals, row_txt = [], []
-        for d_left in dte_steps:
-            val = -fees
-            for leg in legs:
-                sign = 1 if leg["Side"] == "Buy" else -1
-                qty, K, entry = int(leg["Qty"]), float(leg["Strike"]), float(leg["Price"])
-                sigma = max(float(leg["IV"]) + iv_shift, 0.01)
-                px = intrinsic(p, K, leg["Type"]) if d_left == 0 else bs_price_greeks(p, K, d_left / 365, r, sigma, leg["Type"])[0]
-                val += sign * (px - entry) * qty * 100
-            row_vals.append(val)
-            row_txt.append(f"${val:+,.0f}" if "Dollar" in display_mode else f"{(val / risk_base)*100:+.0f}%")
-        heat_data.append(row_vals)
-        text_data.append(row_txt)
-
-    heat_arr = np.array(heat_data)
-    z_max = max(abs(heat_arr.max()), abs(heat_arr.min()), 50)
-
-    fig_hm = go.Figure(data=go.Heatmap(
-        z=heat_arr,
-        x=col_labels,
-        y=[f"${p:,.2f}" for p in grid_prices],
-        text=text_data,
-        texttemplate="%{text}",
-        textfont={"size": 13},
-        colorscale=[
-            [0.0, "#b91c1c"],
-            [0.42, "#ef4444"],
-            [0.5, "#334155"],
-            [0.58, "#22c55e"],
-            [1.0, "#15803d"],
-        ],
-        zmin=-z_max,
-        zmax=z_max,
-        showscale=False,
-    ))
-    fig_hm.update_layout(
-        height=490,
-        plot_bgcolor="#0f172a",
-        paper_bgcolor="#0f172a",
-        font=dict(color="#e2e8f0"),
-        margin=dict(l=5, r=5, t=15, b=5),
-        xaxis_side="top",
-        xaxis=dict(fixedrange=True),
-        yaxis=dict(autorange="reversed", fixedrange=True),
-    )
-    st.plotly_chart(fig_hm, use_container_width=True, config={"displayModeBar": False})
-
-g1, g2, g3, g4 = st.columns(4)
-g1.caption(f"**Δ** {nd:+.1f}")
-g2.caption(f"**Γ** {ng:+.2f}")
-g3.caption(f"**Θ** ${nt:+.2f}/d")
-g4.caption(f"**V** ${nv:+.2f}")
-
