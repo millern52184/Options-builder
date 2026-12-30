@@ -53,12 +53,13 @@ def fetch_chain(sym, exp):
 
 def nearest_strike(df, target):
     try:
+        t = float(target)
         if df is None or df.empty:
-            return round(target), 1.00, 0.15
+            return round(t), 1.00, 0.15
         df = df.dropna(subset=["strike"])
         if df.empty:
-            return round(target), 1.00, 0.15
-        idx = (df["strike"] - target).abs().idxmin()
+            return round(t), 1.00, 0.15
+        idx = (df["strike"] - t).abs().idxmin()
         row = df.loc[idx]
         bid = float(row["bid"]) if pd.notna(row["bid"]) else 0.0
         ask = float(row["ask"]) if pd.notna(row["ask"]) else 0.0
@@ -66,7 +67,7 @@ def nearest_strike(df, target):
         iv = float(row["impliedVolatility"]) if pd.notna(row["impliedVolatility"]) and row["impliedVolatility"] > 0.01 else 0.15
         return float(row["strike"]), round(mid, 2), round(iv, 4)
     except Exception:
-        return round(target), 1.00, 0.15
+        return 500.0, 1.00, 0.15
 
 # --- Sidebar ---
 st.sidebar.title("Trade Setup")
