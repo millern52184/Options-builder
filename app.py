@@ -198,8 +198,8 @@ net_credit = gross_credit - fees
 T_em = max(dte / 365, 1e-6)
 s_em = max(atm_iv + iv_shift, 0.01)
 pdf = norm.pdf(np.log(prices / spot), loc=(r - 0.5 * s_em**2) * T_em, scale=s_em * np.sqrt(T_em)) / prices
-pdf_norm = pdf / np.trapz(pdf, prices)
-pop = np.trapz(pdf_norm[exp_pnl > 0], prices[exp_pnl > 0]) * 100
+pdf_norm = pdf / np.trapezoid(pdf, prices)
+pop = np.trapezoid(pdf_norm[exp_pnl > 0], prices[exp_pnl > 0]) * 100
 
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 k1.metric("Net Credit", f"${net_credit:,.2f}", delta=f"-${fees:.2f} fees")
