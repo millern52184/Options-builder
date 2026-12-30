@@ -30,13 +30,14 @@ def intrinsic(S, K, opt_type="call"):
 @st.cache_data(ttl=180)
 def fetch_market(sym):
     t = yf.Ticker(sym)
-    spot = float(t.history(period="5d")["Close"].iloc[-1])
+    closes = t.history(period="5d")["Close"].dropna()
+    spot = float(closes.iloc[-1]) if not closes.empty else 585.0
     return spot, list(t.options)
 
 @st.cache_data(ttl=180)
 def fetch_vix():
     try:
-        v = yf.Ticker("^VIX").history(period="5d")["Close"]
+        v = yf.Ticker("^VIX").history(period="5d")["Close"].dropna()
         cur = float(v.iloc[-1])
         chg = float(v.iloc[-1] - v.iloc[-2]) if len(v) > 1 else 0.0
         return cur, chg
