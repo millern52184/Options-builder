@@ -35,28 +35,38 @@ def fetch_market(sym):
 
 @st.cache_data(ttl=180)
 def fetch_vix():
-    v = yf.Ticker("^VIX").history(period="5d")["Close"]
-    cur = float(v.iloc[-1])
-    chg = float(v.iloc[-1] - v.iloc[-2]) if len(v) > 1 else 0.0
-    return cur, chg
+    try:
+        v = yf.Ticker("^VIX").history(period="5d")["Close"]
+        cur = float(v.iloc[-1])
+        chg = float(v.iloc[-1] - v.iloc[-2]) if len(v) > 1 else 0.0
+        return cur, chg
+    except Exception:
+        return 0.0, 0.0
 
 @st.cache_data(ttl=180)
 def fetch_chain(sym, exp):
-    c = yf.Ticker(sym).option_chain(exp)
-    return c.calls, c.puts
+    try:
+        c = yf.Ticker(sym).option_chain(exp)
+        return c.calls, c.puts
+    except Exception:
+        return pd.DataFrame(), pd.DataFrame()
 
 def nearest_strike(df, target):
-    if df is None or df.empty:
+    try:
+        if df is None or df.empty:
+            return round(target), 1.00, 0.15
+        df = df.dropna(subset=["strike"])
+        if df.empty:
+            return round(target), 1.00, 0.15
+        idx = (df["strike"] - target).abs().idxmin()
+        row = df.loc[idx]
+        bid = float(row["bid"]) if pd.notna(row["bid"]) else 0.0
+        ask = float(row["ask"]) if pd.notna(row["ask"]) else 0.0
+        mid = (bid + ask) / 2 if (bid > 0 and ask > 0) else (float(row["lastPrice"]) if pd.notna(row["lastPrice"]) else 1.00)
+        iv = float(row["impliedVolatility"]) if pd.notna(row["impliedVolatility"]) and row["impliedVolatility"] > 0.01 else 0.15
+        return float(row["strike"]), round(mid, 2), round(iv, 4)
+    except Exception:
         return round(target), 1.00, 0.15
-    df = df.dropna(subset=["strike"])
-    if df.empty:
-        return round(target), 1.00, 0.15
-    idx = (df["strike"] - target).abs().idxmin()
-    row = df.loc[idx]
-    bid, ask = float(row["bid"]) if pd.notna(row["bid"]) else 0.0, float(row["ask"]) if pd.notna(row["ask"]) else 0.0
-    mid = (bid + ask) / 2 if (bid > 0 and ask > 0) else (float(row["lastPrice"]) if pd.notna(row["lastPrice"]) else 1.00)
-    iv = float(row["impliedVolatility"]) if pd.notna(row["impliedVolatility"]) and row["impliedVolatility"] > 0.01 else 0.15
-    return float(row["strike"]), round(mid, 2), round(iv, 4)
 
 # --- Sidebar ---
 st.sidebar.title("Trade Setup")
@@ -66,6 +76,10 @@ try:
     spot, expirations = fetch_market(ticker)
 except Exception as e:
     st.error(f"Could not load {ticker}: {e}")
+    st.stop()
+
+if not expirations:
+    st.warning("No options expirations found for this ticker.")
     st.stop()
 
 exp = st.sidebar.selectbox("Expiration Date", expirations[:12])
